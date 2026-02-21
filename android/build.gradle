@@ -1,0 +1,96 @@
+group 'com.esil.xwrap_dart'
+version '1.0-SNAPSHOT'
+
+buildscript {
+    ext.kotlin_version = '1.9.24'
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.5.2'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+
+android {
+    namespace 'com.esil.xwrap_dart'
+    compileSdk 34
+
+    defaultConfig {
+        minSdk 24
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    sourceSets {
+        main.java.srcDirs += 'src/main/kotlin'
+    }
+}
+
+dependencies {
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
+}
+
+def pluginRoot = projectDir.parentFile
+def defaultXwrapRoot = new File(pluginRoot, "../xwrap").canonicalFile
+def xwrapRoot = new File(System.getenv("XWRAP_ROOT") ?: defaultXwrapRoot.path)
+def jniRoot = new File(projectDir, "src/main/jniLibs")
+def abiTargets = [
+        "arm64-v8a"  : "build-android-arm64",
+        "armeabi-v7a": "build-android-arm",
+        "x86_64"     : "build-android-amd64",
+        "x86"        : "build-android-386",
+]
+
+tasks.register("prepareXwrapNative") {
+    doLast {
+        if (!xwrapRoot.exists()) {
+            throw new GradleException("xwrap repository not found at ${xwrapRoot}. Set XWRAP_ROOT to override.")
+        }
+
+        abiTargets.each { abi, target ->
+            def src = new File(xwrapRoot, "dist/android/${abi}/libxwrap.so")
+            if (!src.exists()) {
+                logger.lifecycle("xwrap native for ${abi} missing. Building with make ${target} in ${xwrapRoot}")
+                exec {
+                    workingDir xwrapRoot
+                    commandLine "make", target
+                }
+            }
+
+            if (!src.exists()) {
+                throw new GradleException("missing native library for ${abi} at ${src}")
+            }
+
+            def dst = new File(jniRoot, "${abi}/libxwrap.so")
+            dst.parentFile.mkdirs()
+            copy {
+                from src
+                into dst.parentFile
+            }
+        }
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn tasks.named("prepareXwrapNative")
+}
